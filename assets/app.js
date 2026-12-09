@@ -24,11 +24,13 @@ const WD = '일월화수목금토';
 const dLabel = s => `${s.replace(/-/g, '.')} (${WD[toD(s).getUTCDay()]})`;
 const md = s => s.slice(5).replace('-', '.');
 
-const FILES = { sa: 'sa.csv', gfaC: 'gfa_campaign.csv', gfaA: 'gfa_adgroup.csv', adv: 'advoost.csv' };
-const LABEL = { sa: '네이버 SA', gfaC: 'GFA 캠페인', gfaA: 'GFA 광고그룹', adv: 'ADVoost 상품', metaRows: 'META', notes: '코멘트' };
+// sa.csv = 검색어 없는 보고서(합계 기준), sa_keyword.csv = 검색어 포함 보고서(검색어 분석용)
+const FILES = { sa: 'sa.csv', saKw: 'sa_keyword.csv', gfaC: 'gfa_campaign.csv', gfaA: 'gfa_adgroup.csv', adv: 'advoost.csv' };
+const LABEL = { sa: '네이버 SA', saKw: '네이버 SA', gfaC: 'GFA 캠페인', gfaA: 'GFA 광고그룹', adv: 'ADVoost 상품', metaRows: 'META', notes: '코멘트' };
 let D = {};
 let B = { mn: null, mx: null };
 let RANGE = { s: null, e: null };
+let MONTHS = [];
 
 /* ---------- 파싱 ---------- */
 function parseCSV(t) {
@@ -71,13 +73,13 @@ function ingest(text) {
   const body = rows.slice(hi + 1).filter(r => r.length >= H.length - 1);
   const g = (r, n) => ix(n) < 0 ? undefined : r[ix(n)];
   let type;
-  if (H.includes('캠페인유형')) type = 'sa';
+  if (H.includes('캠페인유형')) type = H.includes('검색어') ? 'saKw' : 'sa';
   else if (H.includes('쇼핑몰 상품 ID')) type = 'adv';
   else if (H.includes('광고 그룹 이름')) type = 'gfaA';
   else if (H.includes('캠페인 이름')) type = 'gfaC';
   else return null;
 
-  if (type === 'sa') {
+  if (type === 'sa' || type === 'saKw') {
     const pm = (rows[0][0] || '').match(/(\d{4}\.\d{2}\.\d{2})\.?\s*~\s*(\d{4}\.\d{2}\.\d{2})/);
     const per = pm ? [dotDate(pm[1]), dotDate(pm[2])] : null;
     const dc = ['일별', '일자', '날짜', '기간', '일'].find(n => H.includes(n));
@@ -89,8 +91,9 @@ function ingest(text) {
       imp: num(g(r, '노출수')), clk: num(g(r, '클릭수')), cost: num(g(r, '총비용')),
       cv: num(g(r, '구매완료 전환수')), rev: num(g(r, '구매완료 전환매출액(원)')), cart: 0
     }));
-    setRows('sa', list);
-    D.saPeriod = D.sa.every(r => r.date) ? null : per;
+    setRows(type, list);
+    const S = saAll();
+    D.saPeriod = !S || S.every(r => r.date) ? null : per;
   } else {
     const base = r => ({
       camp: g(r, '캠페인 이름'), date: dotDate(g(r, '기간')),
@@ -144,13 +147,14 @@ function agg(rows, key) {
   return [...m.values()].map(met);
 }
 const total = rows => agg(rows || [], () => 'all')[0] || met({ cost: 0, imp: 0, clk: 0, cv: 0, rev: 0, cart: 0 });
+const saAll = () => D.sa || D.saKw || null;   // 합계는 검색어 없는 보고서 우선
 const isAdv = r => /ADVoost/i.test(r.obj) || /애드부스트/.test(r.camp);
 const gfaAll = () => D.gfaC ? D.gfaC.filter(r => !isAdv(r)) : (D.gfaA || null);
 const advAll = () => D.adv || (D.gfaC && D.gfaC.some(isAdv) ? D.gfaC.filter(isAdv) : null);
 
 function bounds() {
   let mn = null, mx = null;
-  for (const k of ['sa', 'gfaC', 'gfaA', 'adv', 'metaRows']) for (const r of D[k] || []) if (r.date) {
+  for (const k of ['sa', 'saKw', 'gfaC', 'gfaA', 'adv', 'metaRows']) for (const r of D[k] || []) if (r.date) {
     if (!mn || r.date < mn) mn = r.date; if (!mx || r.date > mx) mx = r.date;
   }
   if (!mn && D.saPeriod) [mn, mx] = D.saPeriod;
@@ -215,8 +219,10 @@ function sec(host, title, desc) {
 }
 function grid(host, n = 2) { const g = h('div', n === 3 ? 'grid3' : 'grid2'); host.appendChild(g); return g; }
 function notes(host, key) {
-  const list = D.notes && D.notes[key];
-  if (!isFull() || !list || !list.length) return;   // 월간 코멘트는 전체 기간일 때만
+  // 월간 코멘트는 기간이 딱 그 달 전체일 때만 (업로드한 코멘트는 전체 기간일 때)
+  const cm = curMonth(), src = cm && D.notesBy && D.notesBy[cm] ? D.notesBy[cm] : (isFull() ? D.notes : null);
+  const list = src && src[key];
+  if (!list || !list.length) return;
   host.appendChild(h('div', 'notes', `<h3>이번 달 코멘트</h3><ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`));
 }
 function empty(host, title, msg) { host.innerHTML = `<div class="empty"><h3>${title}</h3><p>${msg}</p></div>`; }
@@ -325,12 +331,13 @@ function daily(host, rows, label, color = 'var(--s1)') {
 
 /* ---------- 상단 요약 ---------- */
 function renderOverview() {
-  const saUndated = D.sa && !dated(D.sa);
+  const S = saAll(), saUndated = S && !dated(S);
+  const tot = rows => { const r = rows && F(rows); return r && r.length ? total(r) : null; };   // 기간 안에 데이터가 없으면 '데이터 없음'
   const parts = [
-    ['네이버 SA', D.sa && total(F(D.sa)), saUndated && !isFull()],
-    ['네이버 GFA', gfaAll() && total(F(gfaAll()))],
-    ['ADVoost 쇼핑', advAll() && total(F(advAll()))],
-    ['META 네이버 협력', D.metaRows && total(F(D.metaRows))]
+    ['네이버 SA', tot(S), saUndated && !isFull()],
+    ['네이버 GFA', tot(gfaAll())],
+    ['ADVoost 쇼핑', tot(advAll())],
+    ['META 네이버 협력', tot(D.metaRows)]
   ];
   const T = met(parts.reduce((a, [, t, x]) => { if (t && !x) { a.cost += t.cost; a.rev += t.rev; a.cv += t.cv; } return a; }, { cost: 0, rev: 0, cv: 0, imp: 0, clk: 0 }));
   const excl = parts.some(p => p[2]);
@@ -344,7 +351,7 @@ function renderOverview() {
 /* ---------- 네이버 SA ---------- */
 function renderSA() {
   const host = $('#tab-sa'); host.innerHTML = '';
-  const all = D.sa;
+  const all = saAll();
   if (!all) return empty(host, '네이버 SA 데이터가 없어요', '검색광고 › 보고서에서 내려받은 CSV를 data/YYYY-MM/sa.csv 로 올리거나 상단 “파일 업로드”로 선택하세요.');
   const R = F(all), T = total(R), avg = T.roas;
   if (!dated(all) && !isFull())
@@ -364,8 +371,9 @@ function renderSA() {
   table(sec(host, '매체별 성과', '노출 매체 × 디바이스 기준. 전환 없이 비용만 쓰는 매체는 제외 매체 후보예요.'),
     [txt('m', '매체', { get: r => r.r.media }), txt('d', '기기', { get: r => r.r.dev }), txt('s', '구분', { get: r => r.r.sc }), ...STD], media, { avg, limit: 15 });
 
-  if (R.some(r => r.kw)) {
-    const kws = agg(R.filter(r => r.kw && r.kw !== '-'), 'kw');
+  const KR = D.saKw ? F(D.saKw) : [];
+  if (KR.some(r => r.kw)) {
+    const kws = agg(KR.filter(r => r.kw && r.kw !== '-'), 'kw');
     const g2 = grid(sec(host, '검색어 분석', '실제 유입된 검색어 기준이에요.'));
     table(g2, [txt('key', '검색어'), ...SHORT], kws.filter(k => k.rev > 0), { avg, sort: 'rev', limit: 20, title: '매출 상위 검색어' });
     table(g2, [txt('key', '검색어'), ...cols('cost clk cpc')], kws.filter(k => k.cv === 0 && k.cost > 0), { limit: 20, title: '구매 0건 · 비용 상위 검색어 (제외 키워드 후보)' });
@@ -377,6 +385,10 @@ function renderGFA() {
   const host = $('#tab-gfa'); host.innerHTML = '';
   const Gall = gfaAll(), Aall = advAll();
   if (!Gall && !Aall) return empty(host, '네이버 GFA 데이터가 없어요', '성과형 디스플레이 › 보고서에서 내려받은 ZIP/CSV(캠페인·광고그룹·ADVoost)를 업로드하세요.');
+  if (!F(Gall || []).length && !F(Aall || []).length) {
+    const last = [...(Gall || []), ...(Aall || [])].reduce((m, r) => r.date > m ? r.date : m, '');
+    return empty(host, '선택한 기간에는 GFA 데이터가 없어요', `${last ? `지금 들어 있는 GFA 데이터는 ${last.replace(/-/g, '.')}까지예요. ` : ''}이 기간 GFA·ADVoost 보고서를 data 폴더에 넣거나 “파일 업로드”로 올려 주세요.`);
+  }
   if (Gall) {
     const G = F(Gall), T = total(G), avg = T.roas;
     kpis(host, T, K12, prevOf(Gall)); notes(host, 'gfa');
@@ -444,7 +456,8 @@ function syncCtrl() {
   if (!on) { ds.value = de.value = ''; return; }
   ds.min = de.min = B.mn; ds.max = de.max = B.mx; ds.value = RANGE.s; de.value = RANGE.e;
   $('#prev').disabled = RANGE.s <= B.mn; $('#next').disabled = RANGE.e >= B.mx;
-  const n = span();
+  const n = span(), cm = curMonth(), sel = $('#month');
+  if (sel) sel.value = cm && sel.querySelector(`option[value="${cm}"]`) ? cm : isFull() ? 'all' : 'custom';
   document.querySelectorAll('.presets button').forEach(b => {
     const p = b.dataset.p;
     b.classList.toggle('on', p === 'all' ? isFull() : p === '1' ? n === 1 && !isFull() : (+p === n && RANGE.e === B.mx && !isFull()));
@@ -471,13 +484,37 @@ function resetRange() { B = bounds(); setRange(B.mn, B.mx); }
 /* ---------- 데이터 로드 ---------- */
 async function fetchBuf(u) { try { const r = await fetch(u, { cache: 'no-cache' }); return r.ok ? await r.arrayBuffer() : null; } catch (e) { return null; } }
 async function fetchJSON(u) { const b = await fetchBuf(u); if (!b) return null; try { return JSON.parse(decode(b)); } catch (e) { return null; } }
-async function loadMonth(m) {
-  D = {};
-  const bufs = await Promise.all(Object.values(FILES).map(f => fetchBuf(`data/${m}/${f}`)));
-  bufs.forEach(b => { if (b) ingest(decode(b)); });
-  const meta = await fetchJSON(`data/${m}/meta.json`); if (meta) setMeta(meta);
-  D.notes = await fetchJSON(`data/${m}/notes.json`);
-  resetRange();
+// 모든 월을 한 번에 불러와 이어붙임 → 11/1~12/7처럼 월을 넘는 기간도 볼 수 있음
+async function loadAll(months) {
+  D = { notesBy: {} };
+  const got = await Promise.all(months.map(async m => ({
+    m,
+    bufs: await Promise.all(Object.values(FILES).map(f => fetchBuf(`data/${m}/${f}`))),
+    meta: await fetchJSON(`data/${m}/meta.json`),
+    notes: await fetchJSON(`data/${m}/notes.json`)
+  })));
+  for (const g of got) {
+    g.bufs.forEach(b => { if (b) ingest(decode(b)); });
+    if (g.meta) setMeta(g.meta);
+    if (g.notes) D.notesBy[g.m] = g.notes;
+  }
+  B = bounds();
+  const last = MONTHS.filter(m => B.mn && m >= B.mn.slice(0, 7) && m <= B.mx.slice(0, 7)).pop();
+  if (last) setRange(...monthRange(last)); else resetRange();
+}
+// 해당 월에서 데이터가 있는 범위
+function monthRange(m) {
+  const [y, mo] = m.split('-').map(Number);
+  const end = `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`;
+  return [`${m}-01` < B.mn ? B.mn : `${m}-01`, end > B.mx ? B.mx : end];
+}
+// 지금 기간이 딱 한 달이면 그 월
+function curMonth() {
+  if (!RANGE.s) return null;
+  const m = RANGE.s.slice(0, 7);
+  if (RANGE.e.slice(0, 7) !== m || !MONTHS.includes(m)) return null;
+  const [s, e] = monthRange(m);
+  return RANGE.s === s && RANGE.e === e ? m : null;
 }
 function toast(msg) { const t = h('div', 'toast', msg); document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
 async function handleFiles(files) {
@@ -493,9 +530,6 @@ async function handleFiles(files) {
       } else { const t = ingest(decode(buf)); if (t) got.push(LABEL[t]); }
     } catch (e) { console.error(e); }
   }
-  const sel = $('#month');
-  if (!sel.querySelector('option[value="upload"]')) sel.appendChild(new Option('업로드한 파일', 'upload'));
-  sel.value = 'upload';
   resetRange();
   toast(got.length ? `반영됨: ${got.join(', ')}` : '인식할 수 있는 보고서가 없어요');
 }
@@ -525,10 +559,17 @@ async function init() {
   addEventListener('dragover', e => e.preventDefault());
   addEventListener('drop', e => { e.preventDefault(); dc = 0; drop.hidden = true; handleFiles([...e.dataTransfer.files]); });
 
-  const months = (await fetchJSON('data/months.json')) || [];
+  MONTHS = ((await fetchJSON('data/months.json')) || []).slice().sort();
   const sel = $('#month');
-  months.slice().reverse().forEach(m => sel.appendChild(new Option(m.replace('-', '년 ') + '월', m)));
-  sel.onchange = () => { if (sel.value !== 'upload') loadMonth(sel.value); };
-  if (months.length) loadMonth(sel.value); else { syncCtrl(); render(); }
+  sel.innerHTML = '';
+  sel.appendChild(new Option('기간 직접 선택', 'custom'));
+  sel.appendChild(new Option('전체 기간', 'all'));
+  MONTHS.slice().reverse().forEach(m => sel.appendChild(new Option(m.replace('-', '년 ') + '월', m)));
+  sel.onchange = () => {
+    if (!B.mn) return;
+    if (sel.value === 'all') setRange(B.mn, B.mx);
+    else if (sel.value !== 'custom') setRange(...monthRange(sel.value));
+  };
+  if (MONTHS.length) await loadAll(MONTHS); else { syncCtrl(); render(); }
 }
 init();
