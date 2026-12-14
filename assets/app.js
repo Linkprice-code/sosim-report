@@ -25,8 +25,21 @@ const dLabel = s => `${s.replace(/-/g, '.')} (${WD[toD(s).getUTCDay()]})`;
 const md = s => s.slice(5).replace('-', '.');
 
 // sa.csv = 검색어 없는 보고서(합계 기준), sa_keyword.csv = 검색어 포함 보고서(검색어 분석용)
-const FILES = { sa: 'sa.csv', saKw: 'sa_keyword.csv', gfaC: 'gfa_campaign.csv', gfaA: 'gfa_adgroup.csv', adv: 'advoost.csv' };
-const LABEL = { sa: '네이버 SA', saKw: '네이버 SA', gfaC: 'GFA 캠페인', gfaA: 'GFA 광고그룹', adv: 'ADVoost 상품', metaRows: 'META', notes: '코멘트' };
+// coupang.csv = 쿠팡 광고 보고서(일자 × 캠페인 × 상품 × 지면 × 키워드), data/coupang_sales.csv = 쿠팡 전체매출(일·주·월 단위 수기 입력)
+const FILES = { sa: 'sa.csv', saKw: 'sa_keyword.csv', gfaC: 'gfa_campaign.csv', gfaA: 'gfa_adgroup.csv', adv: 'advoost.csv', cp: 'coupang.csv' };
+const LABEL = { sa: '네이버 SA', saKw: '네이버 SA', gfaC: 'GFA 캠페인', gfaA: 'GFA 광고그룹', adv: 'ADVoost 상품', cp: '쿠팡', cpSales: '쿠팡 전체매출', metaRows: 'META', notes: '코멘트' };
+// 20261207 / 46363(엑셀 일련번호) / 2026.12.07. / 2026-12-07 모두 허용
+const anyDate = s => {
+  const t = String(s ?? '').trim();
+  if (/^\d{8}$/.test(t)) return `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}`;
+  if (/^\d{5}(\.0+)?$/.test(t)) return new Date(Date.UTC(1899, 11, 30) + parseInt(t, 10) * 864e5).toISOString().slice(0, 10);
+  return dotDate(t);
+};
+// 쿠팡 상품명 줄이기: "소심한호랑이 고양이 버터링 터널,중형,중형,1개,1개" → "고양이 버터링 터널 · 중형 · 1개"
+const cpName = s => {
+  const p = String(s || '').replace(/^소심한\s?호랑이\s*/, '').split(',').map(x => x.trim()).filter(Boolean);
+  return p.filter((x, i) => i === 0 || x !== p[i - 1]).join(' · ');
+};
 let D = {};
 let B = { mn: null, mx: null };
 let RANGE = { s: null, e: null };
@@ -65,21 +78,39 @@ function setRows(type, rows) {
   } else D[type] = rows;
 }
 // 헤더로 파일 종류를 자동 판별
-function ingest(text) {
-  const rows = parseCSV(text);
-  const hi = rows.slice(0, 6).findIndex(r => r.includes('총비용'));
+function ingest(text) { return ingestRows(parseCSV(text)); }
+function ingestRows(rows) {
+  // 쿠팡 전체매출 (시작일, 종료일, 전체매출)
+  const si = rows.slice(0, 6).findIndex(r => r.includes('전체매출') && r.includes('시작일'));
+  if (si >= 0) {
+    const H = rows[si], g = (r, n) => r[H.indexOf(n)];
+    D.cpSales = rows.slice(si + 1).map(r => ({ s: anyDate(g(r, '시작일')), e: anyDate(g(r, '종료일')), v: num(g(r, '전체매출')) })).filter(x => x.s && x.e);
+    return 'cpSales';
+  }
+  const hi = rows.slice(0, 6).findIndex(r => r.includes('총비용') || r.includes('광고비'));
   if (hi < 0) return null;
   const H = rows[hi], ix = n => H.indexOf(n);
   const body = rows.slice(hi + 1).filter(r => r.length >= H.length - 1);
   const g = (r, n) => ix(n) < 0 ? undefined : r[ix(n)];
   let type;
-  if (H.includes('캠페인유형')) type = H.includes('검색어') ? 'saKw' : 'sa';
+  if (H.includes('광고비') && (H.includes('광고 노출 지면') || H.includes('광고집행 옵션ID'))) type = 'cp';
+  else if (H.includes('캠페인유형')) type = H.includes('검색어') ? 'saKw' : 'sa';
   else if (H.includes('쇼핑몰 상품 ID')) type = 'adv';
   else if (H.includes('광고 그룹 이름')) type = 'gfaA';
   else if (H.includes('캠페인 이름')) type = 'gfaC';
   else return null;
 
-  if (type === 'sa' || type === 'saKw') {
+  if (type === 'cp') {
+    // 주문·매출은 쿠팡 보고서 기본인 14일 기준
+    // XLSX는 끝쪽 빈 칸이 잘려 열 수가 짧을 수 있어 날짜로만 거름
+    setRows('cp', rows.slice(hi + 1).map(r => ({
+      date: anyDate(g(r, '날짜')), type: g(r, '광고유형') || '', camp: g(r, '캠페인명') || '', grp: g(r, '광고그룹') || '',
+      pid: g(r, '광고집행 옵션ID') || '', prod: g(r, '상품간략') || cpName(g(r, '광고집행 상품명')),
+      place: g(r, '광고 노출 지면') || '', kw: g(r, '키워드') || '-',
+      imp: num(g(r, '노출수')), clk: num(g(r, '클릭수')), cost: num(g(r, '광고비')),
+      cv: num(g(r, '총 주문수(14일)')), rev: num(g(r, '총 전환매출액(14일)')), qty: num(g(r, '총 판매수량(14일)')), cart: 0
+    })).filter(r => r.date));
+  } else if (type === 'sa' || type === 'saKw') {
     const pm = (rows[0][0] || '').match(/(\d{4}\.\d{2}\.\d{2})\.?\s*~\s*(\d{4}\.\d{2}\.\d{2})/);
     const per = pm ? [dotDate(pm[1]), dotDate(pm[2])] : null;
     const dc = ['일별', '일자', '날짜', '기간', '일'].find(n => H.includes(n));
@@ -130,6 +161,27 @@ async function unzip(buf) {
   return out;
 }
 
+// XLSX(쿠팡 광고 보고서) → 시트별 2차원 배열 (숨김 포함, 통합문서 순서)
+async function xlsxSheets(buf) {
+  const files = {}; for (const e of await unzip(buf)) files[e.name.replace(/\\/g, '/')] = e.bytes;
+  const txt = n => files[n] ? new TextDecoder().decode(files[n]) : '';
+  const un = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&amp;/g, '&');
+  const ss = [...txt('xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => un([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join('')));
+  const rels = {}; for (const m of txt('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)) { const id = (m[0].match(/Id="([^"]+)"/) || [])[1], t = (m[0].match(/Target="([^"]+)"/) || [])[1]; if (id && t) rels[id] = 'xl/' + t.replace(/^\/?xl\//, ''); }
+  const order = [...txt('xl/workbook.xml').matchAll(/<sheet\b[^>]*r:id="([^"]+)"/g)].map(m => rels[m[1]]).filter(Boolean);
+  const colN = s => { let n = 0; for (const c of s) n = n * 26 + c.charCodeAt(0) - 64; return n - 1; };
+  return order.map(f => [...txt(f).matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)].map(m => {
+    const r = [];
+    for (const c of m[1].matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const t = (c[2].match(/t="(\w+)"/) || [])[1], inner = c[3] || '';
+      let v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+      if (t === 's') v = ss[+v]; else if (t === 'inlineStr') v = un([...inner.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join('')); else if (v != null) v = un(v);
+      r[colN(c[1])] = v ?? '';
+    }
+    return Array.from(r, x => x ?? '');
+  }));
+}
+
 /* ---------- 집계 · 기간 ---------- */
 function met(o) {
   o.ctr = o.imp ? o.clk / o.imp * 100 : 0; o.cpc = o.clk ? o.cost / o.clk : 0;
@@ -154,7 +206,7 @@ const advAll = () => D.adv || (D.gfaC && D.gfaC.some(isAdv) ? D.gfaC.filter(isAd
 
 function bounds() {
   let mn = null, mx = null;
-  for (const k of ['sa', 'saKw', 'gfaC', 'gfaA', 'adv', 'metaRows']) for (const r of D[k] || []) if (r.date) {
+  for (const k of ['sa', 'saKw', 'cp', 'gfaC', 'gfaA', 'adv', 'metaRows']) for (const r of D[k] || []) if (r.date) {
     if (!mn || r.date < mn) mn = r.date; if (!mx || r.date > mx) mx = r.date;
   }
   if (!mn && D.saPeriod) [mn, mx] = D.saPeriod;
@@ -166,13 +218,18 @@ const inR = r => !r.date || !RANGE.s || (r.date >= RANGE.s && r.date <= RANGE.e)
 const F = rows => rows ? rows.filter(inR) : null;
 const dated = rows => !!rows && rows.length > 0 && rows.every(r => r.date);
 // 직전 같은 길이 기간 (데이터가 있는 구간일 때만)
+// 채널마다 데이터 마지막 날이 달라서, 선택 기간 중 그 채널에 데이터가 있는 날까지만 같은 길이로 비교
 function prevOf(rows) {
   if (!dated(rows) || !RANGE.s) return null;
-  const n = span(), ps = addDays(RANGE.s, -n), pe = addDays(RANGE.s, -1);
+  const last = rows.reduce((m, r) => r.date > m ? r.date : m, '');
+  const e = RANGE.e < last ? RANGE.e : last;
+  if (e < RANGE.s) return null;
+  const n = spanDays(RANGE.s, e), ps = addDays(RANGE.s, -n), pe = addDays(RANGE.s, -1);
   if (ps < B.mn) return null;
-  return total(rows.filter(r => r.date >= ps && r.date <= pe));
+  const P = total(rows.filter(r => r.date >= ps && r.date <= pe)); P.n = n;
+  return P;
 }
-const cmpLabel = () => span() === 1 ? '전일 대비' : `직전 ${span()}일 대비`;
+const cmpLabel = n => (n || span()) === 1 ? '전일 대비' : `직전 ${n || span()}일 대비`;
 
 /* ---------- UI 조각 ---------- */
 const COL = {
@@ -191,22 +248,26 @@ const KDEF = {
   cost: ['총비용', t => t.cost, won, 0], imp: ['노출', t => t.imp, int, 0], cpm: ['CPM', t => t.imp ? t.cost / t.imp * 1000 : 0, won, -1],
   clk: ['클릭', t => t.clk, int, 0], ctr: ['CTR', t => t.ctr, pct, 1], cpc: ['CPC', t => t.cpc, won, -1],
   cart: ['장바구니', t => t.cart, v => int(v) + '건', 1], cv: ['구매', t => t.cv, v => int(v) + '건', 1], cvr: ['전환율', t => t.cvr, pct, 1],
-  rev: ['구매 매출', t => t.rev, won, 1], roas: ['ROAS', t => t.roas, roasF, 1], cpa: ['CPA', t => t.cpa, won, -1]
+  rev: ['구매 매출', t => t.rev, won, 1], roas: ['ROAS', t => t.roas, roasF, 1], cpa: ['CPA', t => t.cpa, won, -1],
+  aov: ['객단가', t => t.cv ? t.rev / t.cv : 0, won, 1],
+  // 쿠팡 전체매출(광고 + 자연) — 값이 없으면 null
+  tsales: ['전체 매출', t => t.tsales ?? null, won, 1], troas: ['전체 ROAS', t => t.tsales == null || !t.cost ? null : t.tsales / t.cost * 100, roasF, 1]
 };
 const K10 = 'cost imp clk ctr cpc cv cvr rev roas cpa';
 const K12 = 'cost imp cpm clk ctr cpc cart cv cvr rev roas cpa';
-function kpis(host, T, keys, P) {
+function kpis(host, T, keys, P, names = {}) {
   const ks = keys.split(' '), el = h('div', 'kpis');
   el.style.setProperty('--cols', Math.ceil(ks.length / 2));   // 항상 2줄로 균등 배치
   el.innerHTML = ks.map(k => {
-    const [lb, get, f, dir] = KDEF[k], v = get(T);
+    const [lb0, get, f, dir] = KDEF[k], v = get(T), lb = names[k] || lb0;
+    if (v == null) return `<div class="kpi"><div class="k">${lb}</div><div class="v na">–</div><div class="d">일·주·월 단위로 선택하면 표시</div></div>`;
     let d = '';
     if (P) {
       const pv = get(P);
-      if (pv > 0) {
+      if (pv != null && pv > 0) {
         const ch = (v - pv) / pv * 100, flat = Math.abs(ch) < 0.05;
         const cls = dir === 0 || flat ? '' : (ch > 0) === (dir > 0) ? 'up' : 'down';
-        d = `<div class="d ${cls}">${flat ? '–' : ch > 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}% · ${cmpLabel()}</div>`;
+        d = `<div class="d ${cls}">${flat ? '–' : ch > 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}% · ${cmpLabel(P.n)}</div>`;
       } else d = `<div class="d">비교 데이터 없음</div>`;
     }
     return `<div class="kpi${k === 'roas' ? ' hl' : ''}"><div class="k">${lb}</div><div class="v" title="${f(v)}">${f(v)}</div>${d}</div>`;
@@ -315,7 +376,7 @@ function chart(host, title, pts, o = {}) {
 }
 const pickDay = p => setRange(p.key, p.key);
 // 일별 차트 2개 + 일별 성과 표
-function daily(host, rows, label, color = 'var(--s1)') {
+function daily(host, rows, label, color = 'var(--s1)', o = {}) {
   if (!dated(rows)) return;
   const days = agg(rows, 'date').sort((a, b) => a.key.localeCompare(b.key));
   const s = sec(host, '일별 성과', days.length > 1 ? '막대를 누르면 그날 하루만 볼 수 있어요.' : '');
@@ -325,9 +386,29 @@ function daily(host, rows, label, color = 'var(--s1)') {
     chart(g, `${label} 일별 ROAS`, days.map(d => ({ key: d.key, x: md(d.key), label: dLabel(d.key), y: d.roas, tip: `비용 ${won(d.cost)} · 매출 ${won(d.rev)}` })),
       { type: 'line', color: 'var(--s2)', f: roasF, tick: v => Math.round(v) + '%', ref: T.roas, onPick: pickDay });
   }
-  table(s, [txt('key', '날짜', { get: r => r.key, html: r => dLabel(r.key) }), ...cols('cost imp clk ctr cpc cart cv cvr rev roas cpa')],
-    days, { sort: 'key', limit: 31, foot: days.length > 1 ? total(rows) : null, avg: total(rows).roas });
+  const foot = days.length > 1 ? total(rows) : null;
+  if (foot && o.footExtra) o.footExtra(foot);
+  table(s, [txt('key', '날짜', { get: r => r.key, html: r => dLabel(r.key) }), ...cols(o.cols || 'cost imp clk ctr cpc cart cv cvr rev roas cpa'), ...(o.extra || [])],
+    days, { sort: 'key', limit: 31, foot, avg: total(rows).roas });
 }
+
+/* ---------- 쿠팡 전체매출: 일·주·월 단위 입력값을 겹치지 않게 이어 붙여 기간 합계를 구함 ---------- */
+function salesFor(s, e) {
+  const L = D.cpSales; if (!L || !L.length || !s) return null;
+  const memo = new Map();
+  const go = cur => {
+    if (cur > e) return 0;
+    if (memo.has(cur)) return memo.get(cur);
+    let res = null;
+    for (const x of L.filter(x => x.s === cur && x.e <= e).sort((a, b) => b.e.localeCompare(a.e))) {
+      const rest = go(addDays(x.e, 1)); if (rest != null) { res = x.v + rest; break; }
+    }
+    memo.set(cur, res); return res;
+  };
+  return go(s);
+}
+// 월요일 시작 주차
+const weekOf = d => addDays(d, -((toD(d).getUTCDay() + 6) % 7));
 
 /* ---------- 상단 요약 ---------- */
 function renderOverview() {
@@ -337,6 +418,7 @@ function renderOverview() {
     ['네이버 SA', tot(S), saUndated && !isFull()],
     ['네이버 GFA', tot(gfaAll())],
     ['ADVoost 쇼핑', tot(advAll())],
+    ['쿠팡', tot(D.cp)],
     ['META 네이버 협력', tot(D.metaRows)]
   ];
   const T = met(parts.reduce((a, [, t, x]) => { if (t && !x) { a.cost += t.cost; a.rev += t.rev; a.cv += t.cv; } return a; }, { cost: 0, rev: 0, cv: 0, imp: 0, clk: 0 }));
@@ -354,6 +436,10 @@ function renderSA() {
   const all = saAll();
   if (!all) return empty(host, '네이버 SA 데이터가 없어요', '검색광고 › 보고서에서 내려받은 CSV를 data/YYYY-MM/sa.csv 로 올리거나 상단 “파일 업로드”로 선택하세요.');
   const R = F(all), T = total(R), avg = T.roas;
+  if (dated(all) && !R.length) {
+    const last = all.reduce((m, r) => r.date > m ? r.date : m, '');
+    return empty(host, '선택한 기간에는 SA 데이터가 없어요', `지금 들어 있는 SA 데이터는 ${last.replace(/-/g, '.')}까지예요. 이 기간 ‘데일리 확인’ 보고서를 sa.csv로 넣거나 “파일 업로드”로 올려 주세요.`);
+  }
   if (!dated(all) && !isFull())
     host.appendChild(h('div', 'warn', `이 SA 보고서에는 날짜 정보가 없어서 기간 선택이 적용되지 않아요. 아래는 <b>${D.saPeriod ? D.saPeriod.map(x => x.replace(/-/g, '.')).join(' ~ ') : '월 전체'}</b> 수치예요. 일별로 보려면 하루 단위 보고서나 ‘일별’ 항목을 넣은 보고서를 올려 주세요.`));
   kpis(host, T, K10, prevOf(all)); notes(host, 'sa');
@@ -420,6 +506,65 @@ function renderGFA() {
   }
 }
 
+/* ---------- 쿠팡 ---------- */
+const CPN = { cost: '광고비', cv: '주문', rev: '광고 매출' };
+const cpCol = (k, t) => ({ ...COL[k], t });
+const CPSTD = [cpCol('cost', '광고비'), COL.imp, COL.clk, COL.ctr, COL.cpc, cpCol('cv', '주문'), cpCol('rev', '광고 매출'), COL.roas, COL.cpa];
+const AOV = { k: 'aov', t: '객단가', f: int, get: r => r.cv ? r.rev / r.cv : 0 };
+function renderCoupang() {
+  const host = $('#tab-cp'); host.innerHTML = '';
+  const all = D.cp;
+  if (!all) return empty(host, '쿠팡 데이터가 없어요', '쿠팡 광고센터 › 보고서에서 내려받은 광고 보고서를 data/YYYY-MM/coupang.csv 로 올리거나 상단 “파일 업로드”로 선택하세요.');
+  const R = F(all);
+  if (!R.length) {
+    const last = all.reduce((m, r) => r.date > m ? r.date : m, '');
+    return empty(host, '선택한 기간에는 쿠팡 데이터가 없어요', `지금 들어 있는 쿠팡 데이터는 ${last.replace(/-/g, '.')}까지예요.`);
+  }
+  const T = total(R), avg = T.roas;
+  T.aov = T.cv ? T.rev / T.cv : 0;
+  T.tsales = salesFor(RANGE.s, RANGE.e);
+  const P = prevOf(all);
+  if (P) P.tsales = salesFor(addDays(RANGE.s, -P.n), addDays(RANGE.s, -1));
+  host.appendChild(h('p', 'desc cp-note', '주문·광고 매출은 쿠팡 보고서 기본인 <b>14일 기준</b>이에요. 전체 매출은 광고 외 자연 판매까지 포함한 스토어 매출(수기 입력)이에요.'));
+  kpis(host, T, 'cost imp clk ctr cpc cv cvr cpa rev roas tsales troas', P, CPN); notes(host, 'coupang');
+
+  daily(host, R, '쿠팡', 'var(--s1)', {
+    cols: 'cost imp clk ctr cpc cv cvr rev roas cpa',
+    extra: [{ k: 'ts', t: '전체 매출', f: v => v == null ? '–' : int(v), get: r => salesFor(r.key, r.key) }],
+    footExtra: f => { f.ts = T.tsales; }
+  });
+
+  // 주차별 (월~일)
+  if (span() > 7) {
+    const wk = agg(R, r => weekOf(r.date)).sort((a, b) => a.key.localeCompare(b.key));
+    wk.forEach(w => {
+      const s = w.key < RANGE.s ? RANGE.s : w.key, e = addDays(w.key, 6) > RANGE.e ? RANGE.e : addDays(w.key, 6);
+      w.s = s; w.e = e; w.ts = salesFor(s, e); w.troas = w.ts != null && w.cost ? w.ts / w.cost * 100 : null;
+    });
+    table(sec(host, '주차별 성과', '월요일~일요일 기준. 기간 처음·끝 주는 선택한 날짜만 집계해요.'),
+      [txt('key', '주차', { get: r => r.key, html: r => `${md(r.s)} ~ ${md(r.e)}` }), ...CPSTD, AOV,
+        { k: 'ts', t: '전체 매출', f: v => v == null ? '–' : int(v) }, { k: 'troas', t: '전체 ROAS', f: v => v == null ? '–' : roasF(v) }],
+      wk, { sort: 'key', asc: true, limit: 20, avg, foot: { ...T, ts: T.tsales, troas: T.tsales != null && T.cost ? T.tsales / T.cost * 100 : null, aov: T.cv ? T.rev / T.cv : 0 } });
+  }
+
+  const g = grid(sec(host, '광고유형 · 노출 지면별 성과', 'ROAS ▲는 평균보다 30% 이상 높은 항목, ▼는 30% 이상 낮은 항목이에요.'));
+  table(g, [txt('key', '광고유형'), ...cols('cost clk cv rev roas')], agg(R, 'type'), { foot: T, avg, title: '광고유형' });
+  table(g, [txt('key', '노출 지면'), ...cols('cost clk cv rev roas')], agg(R, 'place'), { foot: T, avg, title: '노출 지면' });
+
+  table(sec(host, '캠페인별 성과', '열 제목을 누르면 정렬돼요.'), [txt('key', '캠페인'), ...CPSTD, AOV], agg(R, 'camp'), { foot: T, avg, limit: 20 });
+  const pr = agg(R, r => r.pid || r.prod);
+  table(sec(host, '상품별 성과', `광고집행 옵션 기준 · 총 ${pr.length}개`),
+    [txt('p', '상품', { get: r => r.r.prod }), txt('i', '옵션ID', { get: r => r.r.pid }), ...CPSTD], pr, { avg, limit: 20 });
+
+  const KW = R.filter(r => r.kw && r.kw !== '-');
+  if (KW.length) {
+    const kws = agg(KW, 'kw');
+    const g2 = grid(sec(host, '키워드 분석', '검색 영역에서 실제 유입된 키워드 기준이에요. 비검색 영역은 키워드가 없어 제외돼요.'));
+    table(g2, [txt('key', '키워드'), ...cols('cost clk cv rev roas')], kws.filter(k => k.rev > 0), { avg, sort: 'rev', limit: 20, title: '매출 상위 키워드' });
+    table(g2, [txt('key', '키워드'), ...cols('cost clk cpc')], kws.filter(k => k.cv === 0 && k.cost > 0), { limit: 20, title: '주문 0건 · 비용 상위 키워드 (제외 키워드 후보)' });
+  }
+}
+
 /* ---------- META (네이버 협력) ---------- */
 function renderMeta() {
   const host = $('#tab-meta'); host.innerHTML = '';
@@ -477,7 +622,7 @@ function render() {
     $('#period').textContent = n === 1 ? `${dLabel(RANGE.s)} 하루` : `${RANGE.s.replace(/-/g, '.')} ~ ${RANGE.e.replace(/-/g, '.')} · ${n}일`;
   } else $('#period').textContent = '데이터를 업로드해 주세요';
   $('#srcinfo').textContent = '데이터: ' + (Object.keys(LABEL).filter(k => D[k]).map(k => LABEL[k]).join(' · ') || '없음');
-  renderOverview(); renderSA(); renderGFA(); renderMeta();
+  renderOverview(); renderSA(); renderGFA(); renderCoupang(); renderMeta();
 }
 function resetRange() { B = bounds(); setRange(B.mn, B.mx); }
 
@@ -498,6 +643,7 @@ async function loadAll(months) {
     if (g.meta) setMeta(g.meta);
     if (g.notes) D.notesBy[g.m] = g.notes;
   }
+  const sales = await fetchBuf('data/coupang_sales.csv'); if (sales) ingest(decode(sales));
   B = bounds();
   const last = MONTHS.filter(m => B.mn && m >= B.mn.slice(0, 7) && m <= B.mx.slice(0, 7)).pop();
   if (last) setRange(...monthRange(last)); else resetRange();
@@ -522,7 +668,9 @@ async function handleFiles(files) {
   for (const file of files) {
     try {
       const buf = await file.arrayBuffer();
-      if (/\.zip$/i.test(file.name)) {
+      if (/\.xlsx$/i.test(file.name)) {
+        for (const rows of await xlsxSheets(buf)) { const t = ingestRows(rows); if (t) { got.push(LABEL[t]); break; } }
+      } else if (/\.zip$/i.test(file.name)) {
         for (const e of await unzip(buf)) if (/\.csv$/i.test(e.name)) { const t = ingest(decode(e.bytes)); if (t) got.push(LABEL[t]); }
       } else if (/\.json$/i.test(file.name)) {
         const j = JSON.parse(decode(buf));

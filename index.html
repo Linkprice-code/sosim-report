@@ -17,8 +17,8 @@
         <p class="sub" id="period">기간을 불러오는 중…</p>
       </div>
     </div>
-    <label class="btn" title="네이버 보고서 CSV/ZIP 또는 meta.json을 선택하면 바로 반영됩니다">
-      <input type="file" id="upload" multiple accept=".csv,.zip,.json" hidden>
+    <label class="btn" title="네이버 보고서 CSV/ZIP, 쿠팡 광고 보고서 CSV/XLSX 또는 meta.json을 선택하면 바로 반영됩니다">
+      <input type="file" id="upload" multiple accept=".csv,.zip,.json,.xlsx" hidden>
       파일 업로드
     </label>
   </div>
@@ -41,6 +41,7 @@
   <nav class="wrap tabs" role="tablist">
     <button role="tab" data-tab="sa" class="on">네이버 SA</button>
     <button role="tab" data-tab="gfa">네이버 GFA</button>
+    <button role="tab" data-tab="cp">쿠팡</button>
     <button role="tab" data-tab="meta">META <small>네이버 협력</small></button>
   </nav>
 </header>
@@ -50,6 +51,7 @@
   <div id="drop" class="drop" hidden>파일을 놓으면 리포트에 반영됩니다</div>
   <section id="tab-sa" class="tab on"></section>
   <section id="tab-gfa" class="tab"></section>
+  <section id="tab-cp" class="tab"></section>
   <section id="tab-meta" class="tab"></section>
 </main>
 
