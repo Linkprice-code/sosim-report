@@ -70,7 +70,9 @@ function splitAge(s) {
   return m ? { age: m[1] || '알 수 없음', gender: m[2] } : { age: s || '알 수 없음', gender: '알 수 없음' };
 }
 // 같은 날짜는 새 파일로 교체, 다른 날짜는 이어붙임 (하루치 파일을 매일 올려도 누적됨)
+let BASE = null;   // 저장된 업로드를 다시 반영할 때: data 폴더에 이미 있는 날짜(종류별)는 건드리지 않음
 function setRows(type, rows) {
+  if (BASE && BASE[type]) rows = rows.filter(r => !r.date || !BASE[type].has(r.date));
   const old = D[type], dated = rows.length && rows.every(r => r.date);
   if (old && dated && old.every(r => r.date)) {
     const ds = new Set(rows.map(r => r.date));
@@ -126,8 +128,9 @@ function ingestRows(rows) {
     const S = saAll();
     D.saPeriod = !S || S.every(r => r.date) ? null : per;
   } else {
+    const nocv = !H.includes('구매완료 수');   // 전환 항목 없이 받은 보고서
     const base = r => ({
-      camp: g(r, '캠페인 이름'), date: dotDate(g(r, '기간')),
+      camp: g(r, '캠페인 이름'), date: dotDate(g(r, '기간')), nocv,
       cost: num(g(r, '총비용')), imp: num(g(r, '노출수')), clk: num(g(r, '클릭수')),
       cv: num(g(r, '구매완료 수')), rev: num(g(r, '구매완료 전환매출액')), cart: num(g(r, '장바구니 담기 수'))
     });
@@ -201,7 +204,16 @@ function agg(rows, key) {
 const total = rows => agg(rows || [], () => 'all')[0] || met({ cost: 0, imp: 0, clk: 0, cv: 0, rev: 0, cart: 0 });
 const saAll = () => D.sa || D.saKw || null;   // 합계는 검색어 없는 보고서 우선
 const isAdv = r => /ADVoost/i.test(r.obj) || /애드부스트/.test(r.camp);
-const gfaAll = () => D.gfaC ? D.gfaC.filter(r => !isAdv(r)) : (D.gfaA || null);
+// GFA 합계는 캠페인 보고서 기준. 단, 캠페인 보고서가 전환 항목 없이 받아진 날짜는 광고그룹 보고서로 대체
+const gfaNoCvDays = () => D.gfaC && D.gfaA ? [...new Set(D.gfaC.filter(r => r.nocv).map(r => r.date))].filter(d => D.gfaA.some(r => r.date === d && !r.nocv)).sort() : [];
+const gfaAll = () => {
+  if (!D.gfaC) return D.gfaA || null;
+  const bad = new Set(gfaNoCvDays());
+  // 캠페인 보고서에 아예 없는 날짜도 광고그룹 보고서로 채움
+  if (D.gfaA) { const cd = new Set(D.gfaC.map(r => r.date)); for (const r of D.gfaA) if (!cd.has(r.date)) bad.add(r.date); }
+  if (!bad.size) return D.gfaC.filter(r => !isAdv(r));
+  return D.gfaC.filter(r => !isAdv(r) && !bad.has(r.date)).concat(D.gfaA.filter(r => !isAdv(r) && bad.has(r.date)));
+};
 const advAll = () => D.adv || (D.gfaC && D.gfaC.some(isAdv) ? D.gfaC.filter(isAdv) : null);
 
 function bounds() {
@@ -477,6 +489,8 @@ function renderGFA() {
   }
   if (Gall) {
     const G = F(Gall), T = total(G), avg = T.roas;
+    const nd = gfaNoCvDays().filter(d => d >= RANGE.s && d <= RANGE.e);
+    if (nd.length) host.appendChild(h('div', 'warn', `${nd.map(md).join(', ')} 캠페인 보고서에 <b>전환 항목(구매완료 수·전환매출액)이 빠져</b> 있어서, 이 날짜는 광고그룹 보고서 수치로 대신 보여드려요. 캠페인 보고서를 전환 항목 포함으로 다시 받으면 원래대로 계산돼요.`));
     kpis(host, T, K12, prevOf(Gall)); notes(host, 'gfa');
     daily(host, G, 'GFA');
     table(sec(host, '캠페인별 성과', 'ADVoost 쇼핑은 아래 별도 섹션에서 다뤄요. ROAS ▲▼는 GFA 평균 대비 ±30%.'),
@@ -644,9 +658,54 @@ async function loadAll(months) {
     if (g.notes) D.notesBy[g.m] = g.notes;
   }
   const sales = await fetchBuf('data/coupang_sales.csv'); if (sales) ingest(decode(sales));
+}
+// 데이터가 있는 월을 메뉴에 반영하고, 가장 최근 달로 이동
+function toLatestMonth() {
   B = bounds();
+  if (B.mn) {
+    const set = new Set(MONTHS);
+    for (let m = B.mn.slice(0, 7); m <= B.mx.slice(0, 7);) { set.add(m); const [y, mo] = m.split('-').map(Number); m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; }
+    MONTHS = [...set].sort(); buildMonthSel();
+  }
   const last = MONTHS.filter(m => B.mn && m >= B.mn.slice(0, 7) && m <= B.mx.slice(0, 7)).pop();
   if (last) setRange(...monthRange(last)); else resetRange();
+}
+function buildMonthSel() {
+  const sel = $('#month'); sel.innerHTML = '';
+  sel.appendChild(new Option('기간 직접 선택', 'custom'));
+  sel.appendChild(new Option('전체 기간', 'all'));
+  MONTHS.slice().reverse().forEach(m => sel.appendChild(new Option(m.replace('-', '년 ') + '월', m)));
+}
+
+/* ---------- 업로드 파일을 이 브라우저에 저장 (IndexedDB) → 새로고침·재접속해도 유지 ---------- */
+const IDB = {
+  db: null,
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    return new Promise((ok, no) => {
+      const r = indexedDB.open('sosim-report', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('uploads', { keyPath: 'id', autoIncrement: true });
+      r.onsuccess = () => ok(this.db = r.result); r.onerror = () => no(r.error);
+    });
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((ok, no) => { const t = db.transaction('uploads', mode), s = t.objectStore('uploads'); const r = fn(s); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); });
+  },
+  add(name, buf) { return this.tx('readwrite', s => s.add({ name, buf, at: new Date().toISOString() })); },
+  all() { return this.tx('readonly', s => s.getAll()); },
+  clear() { return this.tx('readwrite', s => s.clear()); }
+};
+async function savedInfo() {
+  let list = []; try { list = await IDB.all() || []; } catch (e) {}
+  const el = $('#saved'); if (!el) return list;
+  el.hidden = !list.length;
+  el.innerHTML = `이 브라우저에 저장된 업로드 ${list.length}개 · <button type="button" id="clearSaved">지우기</button>`;
+  $('#clearSaved').onclick = async () => {
+    if (!confirm(`이 브라우저에 저장된 업로드 파일 ${list.length}개를 지울까요?\n(GitHub data 폴더의 데이터는 그대로 남아요)`)) return;
+    await IDB.clear(); location.reload();
+  };
+  return list;
 }
 // 해당 월에서 데이터가 있는 범위
 function monthRange(m) {
@@ -663,23 +722,31 @@ function curMonth() {
   return RANGE.s === s && RANGE.e === e ? m : null;
 }
 function toast(msg) { const t = h('div', 'toast', msg); document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
-async function handleFiles(files) {
+// 파일 하나 반영 → 인식한 보고서 이름 목록
+async function applyFile(name, buf) {
   const got = [];
+  if (/\.xlsx$/i.test(name)) {
+    for (const rows of await xlsxSheets(buf)) { const t = ingestRows(rows); if (t) { got.push(LABEL[t]); break; } }
+  } else if (/\.zip$/i.test(name)) {
+    for (const e of await unzip(buf)) if (/\.csv$/i.test(e.name)) { const t = ingest(decode(e.bytes)); if (t) got.push(LABEL[t]); }
+  } else if (/\.json$/i.test(name)) {
+    const j = JSON.parse(decode(buf));
+    if (j.rows) { setMeta(j); got.push('META'); } else if (j.sa || j.gfa || j.meta) { D.notes = j; got.push('코멘트'); }
+  } else { const t = ingest(decode(buf)); if (t) got.push(LABEL[t]); }
+  return got;
+}
+async function handleFiles(files) {
+  const got = []; let saved = 0;
   for (const file of files) {
     try {
       const buf = await file.arrayBuffer();
-      if (/\.xlsx$/i.test(file.name)) {
-        for (const rows of await xlsxSheets(buf)) { const t = ingestRows(rows); if (t) { got.push(LABEL[t]); break; } }
-      } else if (/\.zip$/i.test(file.name)) {
-        for (const e of await unzip(buf)) if (/\.csv$/i.test(e.name)) { const t = ingest(decode(e.bytes)); if (t) got.push(LABEL[t]); }
-      } else if (/\.json$/i.test(file.name)) {
-        const j = JSON.parse(decode(buf));
-        if (j.rows) { setMeta(j); got.push('META'); } else if (j.sa || j.gfa || j.meta) { D.notes = j; got.push('코멘트'); }
-      } else { const t = ingest(decode(buf)); if (t) got.push(LABEL[t]); }
+      const g = await applyFile(file.name, buf);
+      if (g.length) { got.push(...g); try { await IDB.add(file.name, buf); saved++; } catch (e) { console.error(e); } }
     } catch (e) { console.error(e); }
   }
-  resetRange();
-  toast(got.length ? `반영됨: ${got.join(', ')}` : '인식할 수 있는 보고서가 없어요');
+  toLatestMonth();
+  await savedInfo();
+  toast(got.length ? `반영됨: ${got.join(', ')}${saved ? ' · 이 브라우저에 저장했어요' : ''}` : '인식할 수 있는 보고서가 없어요');
 }
 
 async function init() {
@@ -708,16 +775,21 @@ async function init() {
   addEventListener('drop', e => { e.preventDefault(); dc = 0; drop.hidden = true; handleFiles([...e.dataTransfer.files]); });
 
   MONTHS = ((await fetchJSON('data/months.json')) || []).slice().sort();
+  buildMonthSel();
   const sel = $('#month');
-  sel.innerHTML = '';
-  sel.appendChild(new Option('기간 직접 선택', 'custom'));
-  sel.appendChild(new Option('전체 기간', 'all'));
-  MONTHS.slice().reverse().forEach(m => sel.appendChild(new Option(m.replace('-', '년 ') + '월', m)));
   sel.onchange = () => {
     if (!B.mn) return;
     if (sel.value === 'all') setRange(B.mn, B.mx);
     else if (sel.value !== 'custom') setRange(...monthRange(sel.value));
   };
-  if (MONTHS.length) await loadAll(MONTHS); else { syncCtrl(); render(); }
+  D = { notesBy: {} };
+  if (MONTHS.length) await loadAll(MONTHS);
+  // 이 브라우저에 저장해 둔 업로드를 올린 순서대로 다시 반영. 업로드끼리는 나중 것이 같은 날짜를 덮어씀
+  // (data 폴더에 이미 있는 날짜는 data 폴더 값을 우선 → GitHub에 올린 뒤엔 저장분이 자연스럽게 무시됨)
+  const list = await savedInfo();
+  BASE = {}; for (const k of ['sa', 'saKw', 'gfaC', 'gfaA', 'adv', 'cp', 'metaRows']) if (D[k]) BASE[k] = new Set(D[k].map(r => r.date).filter(Boolean));
+  for (const x of list) { try { await applyFile(x.name, x.buf); } catch (e) { console.error(e); } }
+  BASE = null;
+  toLatestMonth();
 }
 init();

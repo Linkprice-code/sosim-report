@@ -30,6 +30,8 @@ select{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:
 main{padding-top:20px;padding-bottom:40px}
 .overview{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:22px}
 .kpi .v.na{color:var(--ink3)}
+.saved{font-size:12px;color:var(--ink2);margin:0 0 0 auto;padding-right:10px;white-space:nowrap}
+.saved button{border:0;background:none;color:var(--ink2);text-decoration:underline;cursor:pointer;font:inherit;padding:0}
 .cp-note{margin:0 0 10px}
 .ov{background:var(--surface);border:1px solid var(--ring);border-radius:var(--r);padding:14px 16px}
 .ov.total{background:var(--ink);color:#fff;border-color:var(--ink)}
