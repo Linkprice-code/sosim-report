@@ -6,5 +6,165 @@
   "cov": {
    "cp": []
   }
+ },
+ {
+  "path": "data/uploads/20261221-180905-01_Link_데일리_124788_(4).csv",
+  "name": "Link_데일리,124788 (4).csv",
+  "at": "2026-12-21T09:09:06.740Z",
+  "cov": {
+   "saKw": [
+    "2026-12-16"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-02_Link_데일리_124788_(5).csv",
+  "name": "Link_데일리,124788 (5).csv",
+  "at": "2026-12-21T09:09:07.659Z",
+  "cov": {
+   "sa": [
+    "2026-12-16"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-03_ReportDownload_aa_32799_PERFORMANCE_202612170952_(1).zip",
+  "name": "ReportDownload_aa_32799_PERFORMANCE_202612170952 (1).zip",
+  "at": "2026-12-21T09:09:08.550Z",
+  "cov": {
+   "gfaA": [
+    "2026-12-16"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-04_ReportDownload_aa_32799_PERFORMANCE_202612170952.zip",
+  "name": "ReportDownload_aa_32799_PERFORMANCE_202612170952.zip",
+  "at": "2026-12-21T09:09:09.239Z",
+  "cov": {
+   "gfaC": [
+    "2026-12-16"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-05_ReportDownload_aa_32799_NVM_202612170953.zip",
+  "name": "ReportDownload_aa_32799_NVM_202612170953.zip",
+  "at": "2026-12-21T09:09:09.908Z",
+  "cov": {
+   "adv": [
+    "2026-12-16"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-06_Link_데일리_124788_(4).csv",
+  "name": "Link_데일리,124788 (4).csv",
+  "at": "2026-12-21T09:09:11.318Z",
+  "cov": {
+   "saKw": [
+    "2026-12-17"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-07_Link_데일리_124788_(5).csv",
+  "name": "Link_데일리,124788 (5).csv",
+  "at": "2026-12-21T09:09:12.009Z",
+  "cov": {
+   "sa": [
+    "2026-12-17"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-08_ReportDownload_aa_32799_NVM_202612180942.zip",
+  "name": "ReportDownload_aa_32799_NVM_202612180942.zip",
+  "at": "2026-12-21T09:09:12.672Z",
+  "cov": {
+   "adv": [
+    "2026-12-17"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-09_ReportDownload_aa_32799_PERFORMANCE_202612180942_(1).zip",
+  "name": "ReportDownload_aa_32799_PERFORMANCE_202612180942 (1).zip",
+  "at": "2026-12-21T09:09:13.390Z",
+  "cov": {
+   "gfaA": [
+    "2026-12-17"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-10_ReportDownload_aa_32799_PERFORMANCE_202612180942.zip",
+  "name": "ReportDownload_aa_32799_PERFORMANCE_202612180942.zip",
+  "at": "2026-12-21T09:09:14.153Z",
+  "cov": {
+   "gfaC": [
+    "2026-12-17"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-11_Link_데일리_124788_(4).csv",
+  "name": "Link_데일리,124788 (4).csv",
+  "at": "2026-12-21T09:09:15.853Z",
+  "cov": {
+   "saKw": [
+    "2026-12-18",
+    "2026-12-19",
+    "2026-12-20"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-12_Link_데일리_124788_(5).csv",
+  "name": "Link_데일리,124788 (5).csv",
+  "at": "2026-12-21T09:09:17.097Z",
+  "cov": {
+   "sa": [
+    "2026-12-18",
+    "2026-12-19",
+    "2026-12-20"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-13_ReportDownload_aa_32799_PERFORMANCE_202612210935.zip",
+  "name": "ReportDownload_aa_32799_PERFORMANCE_202612210935.zip",
+  "at": "2026-12-21T09:09:17.885Z",
+  "cov": {
+   "gfaC": [
+    "2026-12-18",
+    "2026-12-19",
+    "2026-12-20"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-14_ReportDownload_aa_32799_PERFORMANCE_202612210935_(1).zip",
+  "name": "ReportDownload_aa_32799_PERFORMANCE_202612210935 (1).zip",
+  "at": "2026-12-21T09:09:18.603Z",
+  "cov": {
+   "gfaA": [
+    "2026-12-18",
+    "2026-12-19",
+    "2026-12-20"
+   ]
+  }
+ },
+ {
+  "path": "data/uploads/20261221-180905-15_ReportDownload_aa_32799_NVM_202612210935.zip",
+  "name": "ReportDownload_aa_32799_NVM_202612210935.zip",
+  "at": "2026-12-21T09:09:19.321Z",
+  "cov": {
+   "adv": [
+    "2026-12-18",
+    "2026-12-19",
+    "2026-12-20"
+   ]
+  }
  }
 ]
