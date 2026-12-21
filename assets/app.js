@@ -28,9 +28,11 @@ const md = s => s.slice(5).replace('-', '.');
 // coupang.csv = 쿠팡 광고 보고서(일자 × 캠페인 × 상품 × 지면 × 키워드), data/coupang_sales.csv = 쿠팡 전체매출(일·주·월 단위 수기 입력)
 const FILES = { sa: 'sa.csv', saKw: 'sa_keyword.csv', gfaC: 'gfa_campaign.csv', gfaA: 'gfa_adgroup.csv', adv: 'advoost.csv', cp: 'coupang.csv' };
 const LABEL = { sa: '네이버 SA', saKw: '네이버 SA', gfaC: 'GFA 캠페인', gfaA: 'GFA 광고그룹', adv: 'ADVoost 상품', cp: '쿠팡', cpSales: '쿠팡 전체매출', metaRows: 'META', notes: '코멘트' };
-// 20261207 / 46363(엑셀 일련번호) / 2026.12.07. / 2026-12-07 모두 허용
+// 엑셀이 숫자를 지수 표기로 내보낸 경우: "2.0261214E7" → "20261214", "8.6274416716E10" → "86274416716", "853.0" → "853"
+const sciInt = s => { const t = String(s ?? '').trim(); return /^\d+(\.\d+)?E\+?\d+$/i.test(t) || /^\d+\.0+$/.test(t) ? Number(t).toFixed(0) : t; };
+// 20261207 / 46363(엑셀 일련번호) / 2.0261207E7 / 2026.12.07. / 2026-12-07 모두 허용
 const anyDate = s => {
-  const t = String(s ?? '').trim();
+  const t = sciInt(s);
   if (/^\d{8}$/.test(t)) return `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}`;
   if (/^\d{5}(\.0+)?$/.test(t)) return new Date(Date.UTC(1899, 11, 30) + parseInt(t, 10) * 864e5).toISOString().slice(0, 10);
   return dotDate(t);
@@ -72,7 +74,10 @@ function splitAge(s) {
 // 같은 날짜는 새 파일로 교체, 다른 날짜는 이어붙임 (하루치 파일을 매일 올려도 누적됨)
 let BASE = null;   // 저장된 업로드를 다시 반영할 때: data 폴더에 이미 있는 날짜(종류별)는 건드리지 않음
 let REC = null;    // 파일 하나가 어떤 종류·날짜를 담고 있는지 기록 (공유 업로드 정리용)
+let READN = -1;    // 마지막 파일에서 읽은 행 수. 0이면 "인식 못 함"으로 처리해 기존 데이터를 지우지 않음
 function setRows(type, rows) {
+  READN = rows.length;
+  if (!rows.length) return;   // 빈 결과로 기존 데이터를 덮어쓰지 않음
   if (REC) { const s = REC[type] || (REC[type] = new Set()); rows.forEach(r => s.add(r.date || '*')); }
   if (BASE && BASE[type]) rows = rows.filter(r => !r.date || !BASE[type].has(r.date));
   const old = D[type], dated = rows.length && rows.every(r => r.date);
@@ -88,8 +93,10 @@ function ingestRows(rows) {
   const si = rows.slice(0, 6).findIndex(r => r.includes('전체매출') && r.includes('시작일'));
   if (si >= 0) {
     const H = rows[si], g = (r, n) => r[H.indexOf(n)];
+    const list = rows.slice(si + 1).map(r => ({ s: anyDate(g(r, '시작일')), e: anyDate(g(r, '종료일')), v: num(g(r, '전체매출')) })).filter(x => x.s && x.e);
+    if (!list.length) return null;   // 날짜를 못 읽으면 기존 값 유지
     if (REC) REC.cpSales = new Set(['*']);
-    D.cpSales = rows.slice(si + 1).map(r => ({ s: anyDate(g(r, '시작일')), e: anyDate(g(r, '종료일')), v: num(g(r, '전체매출')) })).filter(x => x.s && x.e);
+    D.cpSales = list;
     return 'cpSales';
   }
   const hi = rows.slice(0, 6).findIndex(r => r.includes('총비용') || r.includes('광고비'));
@@ -110,7 +117,7 @@ function ingestRows(rows) {
     // XLSX는 끝쪽 빈 칸이 잘려 열 수가 짧을 수 있어 날짜로만 거름
     setRows('cp', rows.slice(hi + 1).map(r => ({
       date: anyDate(g(r, '날짜')), type: g(r, '광고유형') || '', camp: g(r, '캠페인명') || '', grp: g(r, '광고그룹') || '',
-      pid: g(r, '광고집행 옵션ID') || '', prod: g(r, '상품간략') || cpName(g(r, '광고집행 상품명')),
+      pid: sciInt(g(r, '광고집행 옵션ID')), prod: g(r, '상품간략') || cpName(g(r, '광고집행 상품명')),
       place: g(r, '광고 노출 지면') || '', kw: g(r, '키워드') || '-',
       imp: num(g(r, '노출수')), clk: num(g(r, '클릭수')), cost: num(g(r, '광고비')),
       cv: num(g(r, '총 주문수(14일)')), rev: num(g(r, '총 전환매출액(14일)')), qty: num(g(r, '총 판매수량(14일)')), cart: 0
@@ -140,7 +147,7 @@ function ingestRows(rows) {
     if (type === 'adv') setRows('adv', body.map(r => ({ ...base(r), name: g(r, '상품명'), pid: g(r, '쇼핑몰 상품 ID'), nid: g(r, '네이버쇼핑 상품 ID') })));
     else setRows(type, body.map(r => ({ ...base(r), ...splitAge(g(r, '연령 및 성별')), place: (g(r, '게재 위치') || '').replace(/^네이버\+\s*>\s*/, ''), obj: g(r, '캠페인 목적') || '', grp: g(r, '광고 그룹 이름') || '' })));
   }
-  return type;
+  return READN === 0 ? null : type;   // 한 줄도 못 읽은 파일은 "인식 못 함" → 기존 데이터 유지
 }
 function setMeta(j) {
   D.meta = j;
